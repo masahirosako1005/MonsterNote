@@ -32,6 +32,15 @@ async function login(page: Page, base: string, loginId: string, password: string
   await page.getByTestId('login-submit').click();
 }
 
+// ログアウトして、ログインの画面に戻るまで待つ。
+// 待たずに次の page.goto('/login') をすると、送信中のログアウト（DELETE /v1/session）が中断され、
+// 残ったリフレッシュトークンでログインが復元されて一覧画面に戻されてしまう（CIでときどき落ちていた原因）
+async function logout(page: Page) {
+  await page.getByTestId('menu-button').click();
+  await page.getByTestId('logout').click();
+  await expect(page.getByTestId('login-id')).toBeVisible();
+}
+
 async function openAdminMenu(page: Page, testId: string) {
   await page.getByTestId('menu-button').click();
   await page.getByTestId(testId).click();
@@ -84,10 +93,6 @@ test('@u4 アカウント作成: 管理者が作ると仮のパスワードが1�
 test('@u4 無効化: 管理者が無効にすると、そのアカウントはログインできなくなる。有効に戻すとまた使える（UC24・BR11.9）', async ({
   page,
 }) => {
-  // このテストだけ4回ログインし直す（無効化前・無効化後の拒否確認・有効化後の確認×2）ため、
-  // 他のテストよりページ遷移が多く、CIランナーが少し遅いだけで既定の60秒を使い切りやすい。
-  // 実際にCIで2回連続でタイムアウトして判明した（アプリの不具合ではなく、このテストの構造上の問題）
-  test.setTimeout(120_000);
   await login(page, REQUESTER, 'admin01', 'pass1234');
   await openAdminMenu(page, 'menu-admin-accounts');
   await page
@@ -96,10 +101,10 @@ test('@u4 無効化: 管理者が無効にすると、そのアカウントは�
     .getByTestId('account-detail-button')
     .click();
   await page.getByTestId('account-disable').click();
-  await expect(page.getByText('無効')).toBeVisible();
+  // 「無効」の文字は押す前の「無効にする」ボタンにも当たるため、ボタンが入れ替わるのを待つ
+  await expect(page.getByTestId('account-enable')).toBeVisible();
 
-  await page.getByTestId('menu-button').click();
-  await page.getByTestId('logout').click();
+  await logout(page);
   await login(page, REQUESTER, 'city01', 'pass1234');
   await expect(page.getByRole('alert')).toContainText('ID かパスワードが違います');
 
@@ -112,9 +117,8 @@ test('@u4 無効化: 管理者が無効にすると、そのアカウントは�
     .getByTestId('account-detail-button')
     .click();
   await page.getByTestId('account-enable').click();
-  await expect(page.getByText('有効')).toBeVisible();
-  await page.getByTestId('menu-button').click();
-  await page.getByTestId('logout').click();
+  await expect(page.getByTestId('account-disable')).toBeVisible();
+  await logout(page);
   await login(page, REQUESTER, 'city01', 'pass1234');
   // 無効化の前と違い、普通に一覧画面に入れる（エラーのアラートが出ない）
   await expect(page.getByTestId('report-list-empty')).toBeVisible();
