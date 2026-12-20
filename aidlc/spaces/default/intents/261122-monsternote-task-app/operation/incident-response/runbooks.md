@@ -16,12 +16,12 @@
 3. **復旧**: 原因がコードであれば、直前のデプロイを疑い`rollback-runbook.md`の手順で前のタグに戻すかどうかを人に確認する。復旧にAWSへの変更が要る場合は、緊急時であっても必ず人に確認してから実行する（project.mdのMandated）。
 4. **重大度**: 原因不明のままAPI全体に及ぶ場合はP1。特定ルートのみで他は正常ならP2。
 
-## 2. `masahiro-cloudwatch-monsternote-lambda-errors-0`または`-1`が鳴った（関数グループのエラー合計が5分間で3回以上）
+## 2. `masahiro-cloudwatch-monsternote-event-consumer-errors`が鳴った（イベントの受け手の6関数のエラー合計が5分間で3回以上）
 
-**前提**: グループ0は9関数（Accounts・AuditLog・Reporting・Review・Catalog・Settings・DuplicateDetection・ReviewOnSaved・CatalogOnSaved）、グループ1は3関数（CatalogOnStatus・DuplicateDetectionOnSaved・DuplicateDetectionOnStatus）。**このアラームだけではどの関数が原因か分からない**（`alarms.md` §3。複数関数のエラーを1つの数式で合計しているため）。
+**前提**: 対象はイベントの受け手の6関数（ReviewOnSaved・CatalogOnSaved・CatalogOnStatus・DuplicateDetectionOnSaved・DuplicateDetectionOnStatus・AuditLog）。**このアラームだけではどの関数が原因か分からない**（6関数のエラーを1つの数式で合計しているため）。API から呼ばれる関数（Reporting・Review・Catalog など）のエラーは、このアラームではなく §1 の5xxのアラームに表れる（2026-12-20 改訂。無料枠に収めるため）。
 
-1. **診断**: CloudWatchコンソール → Lambda → 対象候補の各関数の「モニタリング」タブで`Errors`を個別に確認するか、`log-queries.md` §1の`requestId`追跡クエリ（API経由の呼び出しなら）を関数ごとのロググループに対して実行する。グループ内の関数名は`alarms.md` §1の表を参照。
-2. **業務影響の判断**: グループ0にはReporting・Review・Catalogという報告の送信・承認・一覧という本流の関数が含まれる。これらでエラーが出ていればP1〜P2。グループ1は重複判定の後続処理（DuplicateDetectionOnSaved/OnStatus）とCatalogOnStatusで、本流が止まるわけではないためP2〜P3が目安。
+1. **診断**: ダッシュボード `masahiro-cloudwatch-monsternote-operations` の「関数のエラー（全 12 関数）」のグラフで、どの関数でエラーが出ているかを見る。続けてその関数のロググループを `log-queries.md` の要領で調べる。
+2. **業務影響の判断**: 受け手の関数は報告の送信・承認の後続処理（一覧の更新・重複の疑いの印・操作の記録）で、本流が止まるわけではないためP2〜P3が目安。ただし一覧（CatalogOnSaved・CatalogOnStatus）が更新されない状態が続くと、依頼元が報告を見られないためP2として扱う。
 3. **よくある原因と対応**:
    - 直前のデプロイでの不具合 → `rollback-runbook.md`で戻すか人に確認
    - DynamoDBのスロットリング（§4） → 一時的なもので収まりを待つか、読み書きパターンを見直す（コード変更が要るため即応はできない）

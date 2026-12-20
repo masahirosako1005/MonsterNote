@@ -247,7 +247,8 @@ describe.skipIf(!javaAvailable)('細い版の流れ（DynamoDB Local）', () => 
         body: {
           submissionKey,
           photos: { body: photoIds.body, tail: photoIds.tail },
-          capturedAt: '2026-11-22T12:00:00.000Z',
+          // BR2.15（過去 7 日以内）に収まるよう、実行時刻の 1 時間前にする（固定日付だと日が経つと 422 になる）
+          capturedAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
           capturedAtSource: 'exif',
           location: { lat: 35, lng: 135 },
           locationSource: 'exif',

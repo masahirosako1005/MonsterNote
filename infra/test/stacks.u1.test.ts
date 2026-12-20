@@ -412,7 +412,7 @@ describe('Api（HTTP API・関数・知らせ・監視）', () => {
     expect(perms).toHaveLength(7);
   });
 
-  it('アラームは 5xx の割合（計算式・データがなければ正常）と関数のエラー（CloudWatch の 1 アラーム 10 指標上限のため 9 個ずつの組に分割。U4 で関数が 12 個になり 2 組）。宛先は SNS', () => {
+  it('アラームは 5xx の割合（計算式・データがなければ正常）とイベントの受け手 6 関数のエラー。宛先は SNS', () => {
     t.api!.hasResourceProperties('AWS::CloudWatch::Alarm', {
       AlarmName: 'masahiro-cloudwatch-monsternote-api-5xx',
       Threshold: 5,
@@ -424,18 +424,22 @@ describe('Api（HTTP API・関数・知らせ・監視）', () => {
       ]),
     });
     t.api!.hasResourceProperties('AWS::CloudWatch::Alarm', {
-      AlarmName: 'masahiro-cloudwatch-monsternote-lambda-errors-0',
+      AlarmName: 'masahiro-cloudwatch-monsternote-event-consumer-errors',
       Threshold: 3,
       ComparisonOperator: 'GreaterThanOrEqualToThreshold',
       TreatMissingData: 'notBreaching',
     });
-    t.api!.hasResourceProperties('AWS::CloudWatch::Alarm', {
-      AlarmName: 'masahiro-cloudwatch-monsternote-lambda-errors-1',
-      Threshold: 3,
-      ComparisonOperator: 'GreaterThanOrEqualToThreshold',
-      TreatMissingData: 'notBreaching',
-    });
-    t.api!.resourceCountIs('AWS::CloudWatch::Alarm', 3);
+    // 無料枠（アラームの指標は月 10 個まで）に収まること。2026-12 に 14 個で超過した回帰試験
+    const alarmMetricCount = resourcesOf(t.api!, 'AWS::CloudWatch::Alarm').reduce(
+      (n, a) =>
+        n +
+        ((a.Properties.Metrics ?? []) as { MetricStat?: unknown }[]).filter((m) => m.MetricStat)
+          .length,
+      0,
+    );
+    expect(alarmMetricCount).toBe(8);
+    expect(alarmMetricCount).toBeLessThanOrEqual(10);
+    t.api!.resourceCountIs('AWS::CloudWatch::Alarm', 2);
     t.api!.hasResourceProperties('AWS::SNS::Topic', {
       TopicName: 'masahiro-sns-monsternote-alarm',
     });
@@ -452,11 +456,10 @@ describe('Api（HTTP API・関数・知らせ・監視）', () => {
     });
     const dashboards = resourcesOf(t.api!, 'AWS::CloudWatch::Dashboard');
     const body = JSON.stringify(dashboards[0]!.Properties.DashboardBody);
-    // ウィジェット5個ぶん: API の健康状態・アラームの状態・関数グループ0・関数グループ1・EventBridge の配達失敗
+    // ウィジェット4個ぶん: API の健康状態・アラームの状態・全関数のエラー・EventBridge の配達失敗
     expect(body).toContain('API の健康状態');
     expect(body).toContain('アラームの状態');
-    expect(body).toContain('関数グループ 0');
-    expect(body).toContain('関数グループ 1');
+    expect(body).toContain('関数のエラー（全 12 関数');
     expect(body).toContain('FailedInvocations');
   });
 });
