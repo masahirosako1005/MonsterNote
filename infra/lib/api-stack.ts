@@ -20,7 +20,6 @@ import {
   MathExpression,
   Metric,
   TreatMissingData,
-  type IMetric,
 } from 'aws-cdk-lib/aws-cloudwatch';
 import { SnsAction } from 'aws-cdk-lib/aws-cloudwatch-actions';
 import { EventBus, Rule } from 'aws-cdk-lib/aws-events';
@@ -466,34 +465,41 @@ export class ApiStack extends Stack {
       comparisonOperator: ComparisonOperator.GREATER_THAN_THRESHOLD,
       treatMissingData: TreatMissingData.NOT_BREACHING,
     });
-    // CloudWatch のアラームは、1 つのアラームで使える指標の合計が最大 10 個（数式を入れ子にしても
-    // 最終的には 1 つのアラームの指標一覧として平らに展開されるため、入れ子にしても回避できない。
-    // 関数が 12 個になった実機デプロイで実際に "Too many metrics in alarm, maximum is 10" で失敗して判明した）。
-    // そのため、関数を 9 個以下ずつの組に分け、組ごとに別のアラームを作る（同じ SNS トピックへ通知する）。
-    const LAMBDA_ERRORS_ALARM_GROUP_SIZE = 9;
-    const fnList = Object.values(this.functions);
-    const errorGroups = fnList.reduce<IMetric[][]>((groups, fn, i) => {
-      const metric = fn.metricErrors({ period, statistic: 'Sum' });
-      const groupIndex = Math.floor(i / LAMBDA_ERRORS_ALARM_GROUP_SIZE);
-      (groups[groupIndex] ??= []).push(metric);
-      return groups;
-    }, []);
-    const lambdaErrorsAlarms = errorGroups.map((group, i) => {
-      const using = Object.fromEntries(group.map((m, j) => [`m${j}`, m]));
-      return new Alarm(this, `LambdaErrorsAlarm${i}`, {
-        alarmName: `masahiro-cloudwatch-monsternote-lambda-errors-${i}`,
-        alarmDescription: `5 分間で関数グループ ${i} のエラーの合計が 3 回以上`,
-        metric: new MathExpression({
-          expression: Object.keys(using).join('+'),
-          usingMetrics: using,
-          period,
-        }),
-        threshold: 3,
-        evaluationPeriods: 1,
-        comparisonOperator: ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
-        treatMissingData: TreatMissingData.NOT_BREACHING,
-      });
+    // 関数のエラーのアラームは、EventBridge から呼ばれる関数（6 個）だけを見る。
+    // CloudWatch のアラームは「アラームが見る指標 1 つ」ごとに数えられ、無料枠は月 10 個まで。
+    // 以前は 12 関数すべてを 2 つのアラーム（9 + 3 指標）で見ており、5xx のアラーム（2 指標）と
+    // 合わせて 14 個になり無料枠を超えた（2026-12 の無料枠超過の通知で判明）。
+    // API から呼ばれる関数のエラーは、API の 5xx のアラームに表れる。Lambda から直接呼ばれる関数
+    // （Accounts・Settings・DuplicateDetection）の失敗も、呼んだ側の関数のエラー（API の 5xx か、
+    // ここで見ている受け手の関数のエラー）として表れる。合計 2 + 6 = 8 指標で無料枠に収まる。
+    const allErrorMetrics = Object.values(this.functions).map((f) =>
+      f.metricErrors({ period, statistic: 'Sum' }),
+    );
+    const eventConsumers = [
+      reviewOnSaved,
+      catalogOnSaved,
+      catalogOnStatus,
+      duplicateDetectionOnSaved,
+      duplicateDetectionOnStatus,
+      auditLog,
+    ];
+    const consumerErrors = Object.fromEntries(
+      eventConsumers.map((f, j) => [`m${j}`, f.metricErrors({ period, statistic: 'Sum' })]),
+    );
+    const lambdaErrors = new Alarm(this, 'EventConsumerErrorsAlarm', {
+      alarmName: 'masahiro-cloudwatch-monsternote-event-consumer-errors',
+      alarmDescription: '5 分間でイベントの受け手の関数（6 個）のエラーの合計が 3 回以上',
+      metric: new MathExpression({
+        expression: Object.keys(consumerErrors).join('+'),
+        usingMetrics: consumerErrors,
+        period,
+      }),
+      threshold: 3,
+      evaluationPeriods: 1,
+      comparisonOperator: ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+      treatMissingData: TreatMissingData.NOT_BREACHING,
     });
+    const lambdaErrorsAlarms = [lambdaErrors];
     for (const alarm of [api5xx, ...lambdaErrorsAlarms]) alarm.addAlarmAction(new SnsAction(topic));
 
     // 観測用ダッシュボード（observability-setup。新しい指標・アラームは増やさず、既存のものだけを
@@ -516,15 +522,9 @@ export class ApiStack extends Stack {
         ],
         [
           new GraphWidget({
-            title: '関数グループ 0 のエラー（9 関数）',
-            left: errorGroups[0],
-            width: 12,
-            stacked: true,
-          }),
-          new GraphWidget({
-            title: '関数グループ 1 のエラー（3 関数）',
-            left: errorGroups[1] ?? [],
-            width: 12,
+            title: '関数のエラー（全 12 関数。グラフは無料で、アラームの数には入らない）',
+            left: allErrorMetrics,
+            width: 24,
             stacked: true,
           }),
         ],

@@ -9,8 +9,7 @@ monitoring-design（U1〜U4）は一貫して「アラームは 2 つ、増や�
 | アラーム名 | 対象の指標 | 条件 | 重大度 | 通知先 |
 |---|---|---|---|---|
 | `masahiro-cloudwatch-monsternote-api-5xx` | `AWS/ApiGateway` の `5xx`・`Count`（HTTP API、5 分間の Sum） | メトリクス計算式 `IF(Count >= 5, 5xx / Count * 100, 0)` が 1 期間（5 分）で 5 を超える。データなしは `notBreaching` 扱い | 高（API の成功率 99%／30 日の目安を割る前に気づく） | SNS `masahiro-sns-monsternote-alarm` → 開発者のメール |
-| `masahiro-cloudwatch-monsternote-lambda-errors-0` | 関数グループ 0（`Accounts`・`AuditLog`・`Reporting`・`Review`・`Catalog`・`Settings`・`DuplicateDetection`・`ReviewOnSaved`・`CatalogOnSaved` の 9 関数）の `Errors`（Sum） | 5 分間で合計 3 回以上。`notBreaching` | 高 | 同上 |
-| `masahiro-cloudwatch-monsternote-lambda-errors-1` | 関数グループ 1（`CatalogOnStatus`・`DuplicateDetectionOnSaved`・`DuplicateDetectionOnStatus` の 3 関数）の `Errors`（Sum） | 5 分間で合計 3 回以上。`notBreaching` | 高 | 同上 |
+| `masahiro-cloudwatch-monsternote-event-consumer-errors` | イベントの受け手の 6 関数（`ReviewOnSaved`・`CatalogOnSaved`・`CatalogOnStatus`・`DuplicateDetectionOnSaved`・`DuplicateDetectionOnStatus`・`AuditLog`）の `Errors`（Sum） | 5 分間で合計 3 回以上。`notBreaching` | 高 | 同上 |
 
 SNS トピック `masahiro-sns-monsternote-alarm` は 1 つで、3 つのアラームすべてがこれに流れる。どちらの関数エラーのアラームが鳴っても、開発者には同じメール 1 通が届く。`health-check-report.md` の確認時点（デプロイ直後）では 3 個とも `OK`。
 
@@ -52,4 +51,4 @@ EventBridge の配達自体（`report.saved`・`review.status-changed`・`duplic
 ## Assumptions & Open Questions
 
 None.
-- `masahiro-cloudwatch-monsternote-lambda-errors-0`／`-1` という名前の末尾の番号は、関数の追加順（`this.functions` に登録した順）に依存する実装の都合であり、業務上の意味を持たない。将来関数の登録順を変える CDK の変更があれば、この番号の対応関係も変わりうる。 [assumption]
+- 2026-12-20 改訂: 以前は 12 関数すべてを `lambda-errors-0`（9 指標）・`-1`（3 指標）の 2 つのアラームで見ていたが、CloudWatch のアラームは「見ている指標 1 つ」ごとに数えられ（無料枠は月 10 個）、5xx のアラーム（2 指標）と合わせて 14 個となり無料枠を超えた（AWS の無料枠超過の通知で判明）。API から呼ばれる関数のエラーは 5xx のアラームに表れ、Lambda から直接呼ばれる関数（`Accounts`・`Settings`・`DuplicateDetection`）の失敗も呼んだ側のエラーとして表れるため、関数のエラーのアラームはイベントの受け手の 6 関数だけに絞った（合計 8 指標）。全 12 関数のエラーはダッシュボードのグラフで引き続き見られる（グラフはアラームの数に入らない）。
